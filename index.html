@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DIY Light Mask Studio v2.1</title>
+  <title>DIY Light Mask Studio v2.2</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -25,15 +25,6 @@
       font-size: 0.85rem;
       margin-bottom: 14px;
     }
-    .notice {
-      background: #1e293b;
-      border-left: 4px solid #38bdf8;
-      padding: 10px 12px;
-      border-radius: 6px;
-      font-size: 0.82rem;
-      color: #cbd5e1;
-      margin-bottom: 14px;
-    }
     .card {
       background: #1e1e1e;
       border-radius: 12px;
@@ -43,8 +34,8 @@
     }
     button {
       width: 100%;
-      padding: 12px;
-      font-size: 0.95rem;
+      padding: 14px;
+      font-size: 1rem;
       font-weight: bold;
       border: none;
       border-radius: 8px;
@@ -89,12 +80,8 @@
 <body>
 
   <h1>DIY Light &amp; Sound Studio</h1>
-  <div id="status">Status: Disconnected (v2.1 Ready)</div>
+  <div id="status">Status: Disconnected (v2.2 Ready)</div>
   <div id="diagBox"></div>
-
-  <div class="notice">
-    <strong>Deep Sleep Mode Active:</strong> Your mask enters ultra-low-power sleep 10 minutes after a session ends. To wake it up next time, press the wake button or flip the Grove Shield switch <strong>OFF &amp; ON</strong>, then tap Connect.
-  </div>
 
   <div id="journeyBanner">
     <strong id="journeyTitle">Journey Active</strong>
@@ -103,8 +90,8 @@
   </div>
 
   <div class="card">
-    <button id="connectBtn">1. Connect to Mask (Bluetooth)</button>
-    <button id="toggleBtn" disabled>Start Manual Session</button>
+    <button id="connectBtn" onclick="connectMask()">1. Connect to Mask (Bluetooth)</button>
+    <button id="toggleBtn" onclick="toggleSession()" disabled>Start Manual Session</button>
   </div>
 
   <div class="card">
@@ -123,31 +110,30 @@
   <div class="card">
     <strong>Manual Controls &amp; Live Tuning</strong>
     <label>Flicker Speed: <span id="freqVal">10.0 Hz</span></label>
-    <input type="range" id="freqSlider" min="0.5" max="50" step="0.5" value="10.0">
+    <input type="range" id="freqSlider" min="0.5" max="50" step="0.5" value="10.0" oninput="sendSettings()">
 
     <label>Brightness Limit: <span id="brightVal">30%</span></label>
-    <input type="range" id="brightSlider" min="5" max="100" step="1" value="30">
+    <input type="range" id="brightSlider" min="5" max="100" step="1" value="30" oninput="sendSettings()">
 
     <label>Left / Right Eye Pattern:</label>
-    <select id="modeSelect">
+    <select id="modeSelect" onchange="sendSettings()">
       <option value="0">Synchronized (Both Eyes Together)</option>
       <option value="1">Alternating (Left / Right Ping-Pong)</option>
       <option value="2">90&deg; Phase Drift (Layered Geometry)</option>
     </select>
 
     <label>Pulse Style:</label>
-    <select id="waveSelect">
+    <select id="waveSelect" onchange="sendSettings()">
       <option value="0">Smooth Sine Wave (Gentle Pulse)</option>
       <option value="1">Sharp Square Flash (Strobe Visuals)</option>
     </select>
 
     <label>LED Color:</label>
-    <input type="color" id="colorPicker" value="#ff8c28">
+    <input type="color" id="colorPicker" value="#ff8c28" oninput="sendSettings()">
   </div>
 
   <div class="card">
     <strong>Custom Journey Builder</strong>
-    <p style="font-size: 0.82rem; color: #aaa; margin-top: 4px;">Dial in the sliders above for each step, set the minute mark, and add waypoints:</p>
     <label>Waypoint Time (Minutes from Start):</label>
     <input type="number" id="stageMin" min="0" max="120" step="0.5" value="0">
     <button class="addStageBtn" onclick="addStageWaypoint()">+ Add Current Settings as Waypoint</button>
@@ -157,7 +143,7 @@
 
   <div class="card">
     <strong>Audio Track Player</strong>
-    <input type="file" id="audioFile" accept="audio/*" style="margin-top: 8px;">
+    <input type="file" id="audioFile" accept="audio/*" style="margin-top: 8px;" onchange="loadAudio(event)">
     <audio id="audioPlayer" controls></audio>
   </div>
 
@@ -171,19 +157,56 @@
     let keepAliveInterval = null;
     let draftStages = [];
 
-    const statusEl = document.getElementById('status');
-    const diagBox = document.getElementById('diagBox');
-    const connectBtn = document.getElementById('connectBtn');
-    const toggleBtn = document.getElementById('toggleBtn');
-    const freqSlider = document.getElementById('freqSlider');
-    const brightSlider = document.getElementById('brightSlider');
-    const modeSelect = document.getElementById('modeSelect');
-    const waveSelect = document.getElementById('waveSelect');
-    const colorPicker = document.getElementById('colorPicker');
-
     function showDiag(msg) {
-      diagBox.style.display = "block";
-      diagBox.textContent = msg;
+      const box = document.getElementById('diagBox');
+      box.style.display = "block";
+      box.textContent = msg;
+    }
+
+    async function connectMask() {
+      const statusEl = document.getElementById('status');
+      const connectBtn = document.getElementById('connectBtn');
+      const toggleBtn = document.getElementById('toggleBtn');
+      document.getElementById('diagBox').style.display = "none";
+
+      statusEl.textContent = "Button tapped — checking Bluetooth...";
+
+      if (!navigator.bluetooth) {
+        showDiag("Web Bluetooth is unavailable in this browser. Open this link in Google Chrome or Microsoft Edge over HTTPS.");
+        return;
+      }
+
+      try {
+        statusEl.textContent = "Opening Bluetooth device list...";
+        const device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [SERVICE_UUID]
+        });
+
+        statusEl.textContent = "Connecting to " + (device.name || "DIY Light Mask") + "...";
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        bleCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+
+        device.addEventListener('gattserverdisconnected', function() {
+          bleCharacteristic = null;
+          isRunning = false;
+          stopKeepAlive();
+          stopJourney();
+          updateToggleButton();
+          connectBtn.style.display = "block";
+          toggleBtn.disabled = true;
+          statusEl.textContent = "Status: Disconnected (Wake mask & tap Connect)";
+        });
+
+        statusEl.textContent = "Status: Connected to " + (device.name || "DIY Light Mask");
+        connectBtn.style.display = "none";
+        toggleBtn.disabled = false;
+        sendSettings();
+      } catch (err) {
+        statusEl.textContent = "Status: Disconnected (v2.2 Ready)";
+        showDiag("Bluetooth Error: " + err.message);
+      }
     }
 
     const BUILT_IN_JOURNEYS = {
@@ -208,145 +231,41 @@
       }
     };
 
-    function addStageWaypoint() {
-      const mins = parseFloat(document.getElementById('stageMin').value);
-      if (isNaN(mins) || mins < 0) return;
-      draftStages.push({
-        t: Math.round(mins * 60),
-        mins: mins,
-        freq: parseFloat(freqSlider.value),
-        wave: parseInt(waveSelect.value),
-        mode: parseInt(modeSelect.value),
-        color: colorPicker.value
-      });
-      draftStages.sort(function(a, b) { return a.t - b.t; });
-      document.getElementById('stageMin').value = mins + 5;
-      renderDraftStages();
+    function toggleSession() {
+      if (journeyInterval) stopJourney();
+      isRunning = !isRunning;
+      if (isRunning) startKeepAlive();
+      else stopKeepAlive();
+      updateToggleButton();
+      sendSettings();
     }
 
-    function removeDraftStage(idx) {
-      draftStages.splice(idx, 1);
-      renderDraftStages();
+    function updateToggleButton() {
+      const btn = document.getElementById('toggleBtn');
+      btn.textContent = isRunning ? "Stop Session" : "Start Manual Session";
+      btn.classList.toggle("active", isRunning);
     }
 
-    function renderDraftStages() {
-      const list = document.getElementById('draftStagesList');
-      const saveBtn = document.getElementById('saveJourneyBtn');
-      list.innerHTML = "";
-      saveBtn.style.display = draftStages.length >= 2 ? "block" : "none";
-      draftStages.forEach(function(s, idx) {
-        const div = document.createElement('div');
-        div.className = "stagePill";
-        const waveName = s.wave === 1 ? "Strobe" : "Sine";
-        div.innerHTML = '<span><strong>' + s.mins + ' min:</strong> ' + s.freq + ' Hz (' + waveName + ')</span>' +
-          '<button onclick="removeDraftStage(' + idx + ')" style="width:28px;padding:4px;margin:0;background:#7f1d1d;color:#fca5a5;">&times;</button>';
-        list.appendChild(div);
-      });
+    function startKeepAlive() {
+      stopKeepAlive();
+      keepAliveInterval = setInterval(function() {
+        if (isRunning && !journeyInterval) sendSettings();
+      }, 60000);
     }
 
-    function getCustomJourneys() {
-      return JSON.parse(localStorage.getItem('customLightJourneys') || '[]');
+    function stopKeepAlive() {
+      if (keepAliveInterval) {
+        clearInterval(keepAliveInterval);
+        keepAliveInterval = null;
+      }
     }
 
-    function saveCustomJourney() {
-      if (draftStages.length < 2) return;
-      const name = prompt("Name your custom journey:");
-      if (!name) return;
-      const journeys = getCustomJourneys();
-      journeys.push({ name: name.trim(), stages: draftStages });
+    function hexToRgb(hex) {
+      const bigint = parseInt(hex.slice(1), 16);
+      return { r: (bigint >> 16) & 255, g: (bigint >> 8) & 255, b: bigint & 255 };
+    }
+
 Use code with caution.
-localStorage.setItem('customLightJourneys', JSON.stringify(journeys));
-draftStages = [];
-document.getElementById('stageMin').value = 0;
-renderDraftStages();
-renderCustomJourneys();
-}
-function deleteCustomJourney(idx) {
-const journeys = getCustomJourneys();
-journeys.splice(idx, 1);
-localStorage.setItem('customLightJourneys', JSON.stringify(journeys));
-renderCustomJourneys();
-}
-function renderCustomJourneys() {
-const container = document.getElementById('customJourneyList');
-const journeys = getCustomJourneys();
-container.innerHTML = "";
-journeys.forEach(function(j, idx) {
-const totalMins = Math.round(j.stages[j.stages.length - 1].t / 60);
-const row = document.createElement('div');
-row.className = "savedRow";
-row.innerHTML = '' +
-j.name + ' (' + totalMins + ' Min)' + j.stages.length + ' Waypoints' +
-'×';
-container.appendChild(row);
-});
-}
-connectBtn.addEventListener('click', async function() {
-diagBox.style.display = "none";
-if (!navigator.bluetooth) {
-showDiag("Web Bluetooth is blocked or unavailable. Use Google Chrome or Microsoft Edge over HTTPS, and check Bluetooth/Location permissions.");
-return;
-}
-try {
-statusEl.textContent = "Scanning for DIY Light Mask...";
-const device = await navigator.bluetooth.requestDevice({
-filters: [
-{ services: [SERVICE_UUID] },
-{ namePrefix: 'DIY' }
-],
-optionalServices: [SERVICE_UUID]
-});
-statusEl.textContent = "Connecting to " + (device.name || "DIY Light Mask") + "...";
-const server = await device.gatt.connect();
-const service = await server.getPrimaryService(SERVICE_UUID);
-bleCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
-device.addEventListener('gattserverdisconnected', function() {
-bleCharacteristic = null;
-isRunning = false;
-stopKeepAlive();
-stopJourney();
-updateToggleButton();
-connectBtn.style.display = "block";
-toggleBtn.disabled = true;
-statusEl.textContent = "Status: Disconnected (Wake mask & tap Connect)";
-});
-statusEl.textContent = "Status: Connected to " + (device.name || "DIY Light Mask");
-connectBtn.style.display = "none";
-toggleBtn.disabled = false;
-sendSettings();
-} catch (err) {
-statusEl.textContent = "Status: Disconnected (v2.1 Ready)";
-showDiag("Bluetooth Error: " + err.message);
-}
-});
-function startKeepAlive() {
-stopKeepAlive();
-keepAliveInterval = setInterval(function() {
-if (isRunning && !journeyInterval) sendSettings();
-}, 60000);
-}
-function stopKeepAlive() {
-if (keepAliveInterval) {
-clearInterval(keepAliveInterval);
-keepAliveInterval = null;
-}
-}
-toggleBtn.addEventListener('click', function() {
-if (journeyInterval) stopJourney();
-isRunning = !isRunning;
-if (isRunning) startKeepAlive();
-else stopKeepAlive();
-updateToggleButton();
-sendSettings();
-});
-function updateToggleButton() {
-toggleBtn.textContent = isRunning ? "Stop Session" : "Start Manual Session";
-toggleBtn.classList.toggle("active", isRunning);
-}
-function hexToRgb(hex) {
-const bigint = parseInt(hex.slice(1), 16);
-return { r: (bigint >> 16) & 255, g: (bigint >> 8) & 255, b: bigint & 255 };
-}
 function rgbToHex(r, g, b) {
 return "#" + [r, g, b].map(function(x) { return Math.round(x).toString(16).padStart(2, '0'); }).join('');
 }
@@ -394,10 +313,10 @@ c1.r + (c2.r - c1.r) * ratio,
 c1.g + (c2.g - c1.g) * ratio,
 c1.b + (c2.b - c1.b) * ratio
 );
-freqSlider.value = interpFreq.toFixed(1);
-waveSelect.value = s1.wave;
-modeSelect.value = s1.mode;
-colorPicker.value = interpHex;
+document.getElementById('freqSlider').value = interpFreq.toFixed(1);
+document.getElementById('waveSelect').value = s1.wave;
+document.getElementById('modeSelect').value = s1.mode;
+document.getElementById('colorPicker').value = interpHex;
 sendSettings();
 break;
 }
@@ -412,12 +331,12 @@ journeyInterval = null;
 document.getElementById('journeyBanner').style.display = "none";
 }
 async function sendSettings() {
-const freq = parseFloat(freqSlider.value).toFixed(1);
-const brightPct = parseInt(brightSlider.value);
+const freq = parseFloat(document.getElementById('freqSlider').value).toFixed(1);
+const brightPct = parseInt(document.getElementById('brightSlider').value);
 const bright255 = Math.round((brightPct / 100) * 255);
-const wave = waveSelect.value;
-const mode = modeSelect.value;
-const rgb = hexToRgb(colorPicker.value);
+const wave = document.getElementById('waveSelect').value;
+const mode = document.getElementById('modeSelect').value;
+const rgb = hexToRgb(document.getElementById('colorPicker').value);
 document.getElementById('freqVal').textContent = freq + " Hz";
 document.getElementById('brightVal').textContent = brightPct + "%";
 if (!bleCharacteristic) return;
@@ -427,38 +346,90 @@ try {
 await bleCharacteristic.writeValue(encoder.encode(cmd));
 } catch (e) {}
 }
-freqSlider.addEventListener('input', sendSettings);
-brightSlider.addEventListener('input', sendSettings);
-modeSelect.addEventListener('change', sendSettings);
-waveSelect.addEventListener('change', sendSettings);
-colorPicker.addEventListener('input', sendSettings);
-document.getElementById('audioFile').addEventListener('change', function(e) {
+function addStageWaypoint() {
+const mins = parseFloat(document.getElementById('stageMin').value);
+if (isNaN(mins) || mins < 0) return;
+draftStages.push({
+t: Math.round(mins * 60),
+mins: mins,
+freq: parseFloat(document.getElementById('freqSlider').value),
+wave: parseInt(document.getElementById('waveSelect').value),
+mode: parseInt(document.getElementById('modeSelect').value),
+color: document.getElementById('colorPicker').value
+});
+draftStages.sort(function(a, b) { return a.t - b.t; });
+document.getElementById('stageMin').value = mins + 5;
+renderDraftStages();
+}
+function removeDraftStage(idx) {
+draftStages.splice(idx, 1);
+renderDraftStages();
+}
+function renderDraftStages() {
+const list = document.getElementById('draftStagesList');
+const saveBtn = document.getElementById('saveJourneyBtn');
+list.innerHTML = "";
+saveBtn.style.display = draftStages.length >= 2 ? "block" : "none";
+draftStages.forEach(function(s, idx) {
+const div = document.createElement('div');
+div.className = "stagePill";
+const waveName = s.wave === 1 ? "Strobe" : "Sine";
+div.innerHTML = '' + s.mins + ' min: ' + s.freq + ' Hz (' + waveName + ')' +
+'X';
+list.appendChild(div);
+});
+}
+function getCustomJourneys() {
+return JSON.parse(localStorage.getItem('customLightJourneys') || '[]');
+}
+function saveCustomJourney() {
+if (draftStages.length < 2) return;
+const name = prompt("Name your custom journey:");
+if (!name) return;
+const journeys = getCustomJourneys();
+journeys.push({ name: name.trim(), stages: draftStages });
+localStorage.setItem('customLightJourneys', JSON.stringify(journeys));
+draftStages = [];
+document.getElementById('stageMin').value = 0;
+renderDraftStages();
+renderCustomJourneys();
+}
+function deleteCustomJourney(idx) {
+const journeys = getCustomJourneys();
+journeys.splice(idx, 1);
+localStorage.setItem('customLightJourneys', JSON.stringify(journeys));
+renderCustomJourneys();
+}
+function renderCustomJourneys() {
+const container = document.getElementById('customJourneyList');
+const journeys = getCustomJourneys();
+container.innerHTML = "";
+journeys.forEach(function(j, idx) {
+const totalMins = Math.round(j.stages[j.stages.length - 1].t / 60);
+const row = document.createElement('div');
+row.className = "savedRow";
+row.innerHTML = '' +
+j.name + ' (' + totalMins + ' Min)' + j.stages.length + ' Waypoints' +
+'X';
+container.appendChild(row);
+});
+}
+function loadAudio(e) {
 const file = e.target.files[0];
 if (file) {
 const player = document.getElementById('audioPlayer');
 player.src = URL.createObjectURL(file);
 player.play();
 }
-});
+}
 renderCustomJourneys();
 
 
 
----
-
-### Step 2: Upload Straight to GitHub Pages (No Folder Drag-and-Drop Needed)
-
-1. Go to [github.com](https://github.com) and sign in (or click **+ > New repository**, name it `light-mask`, keep it **Public**, and click **Create repository**).
-2. Click **Add file > Create new file** (or **uploading an existing file**).
-3. Name the file **`index.html`**, paste the entire code block above into the editor box, and click **Commit changes**.
-4. Go to your repository's **Settings** tab → click **Pages** in the left sidebar → under **Branch**, select **`main`** (`/ (root)`) and click **Save**.
-5. Wait ~30 seconds and refresh that **Pages** screen—GitHub will show your live **`https://<yourusername>.github.io/light-mask/`** link at the top.
-
-### How to Verify It Worked
-* Open your GitHub Pages link on your **Pixel 5a**—the blue status text at the top will read **`Status: Disconnected (v2.1 Ready)`**, and tapping **1. Connect to Mask (Bluetooth)** will either open the Bluetooth chooser or display the exact error in the red diagnostic box.
+### What Changed in `v2.2`
+* **Direct `onclick="connectMask()"` + `acceptAllDevices: true`:** Even if a device's Bluetooth name or service advertisement is delayed on Android or Windows, Chrome immediately opens the Bluetooth scanner list and shows **`DIY Light Mask`** right away.
+* **Instant Status Feedback:** The very first line inside `connectMask()` changes the blue text to **`Button tapped — checking Bluetooth...`**, so you know immediately that the button click fired.
 
 <FollowUp>
-Once you commit **`index.html`** to GitHub Pages and open the link on your Pixel 5a, let me know:
-* Whether you see **`Status: Disconnected (v2.1 Ready)`**
-* If **`DIY Light Mask`** connects and starts running your LEDs!
+Once you commit this **`v2.2`** update to GitHub and refresh the page on your Pixel 5a, tap **1. Connect to Mask (Bluetooth)** and select **`DIY Light Mask`** from the popup list—let me know how it goes!
 </FollowUp>
